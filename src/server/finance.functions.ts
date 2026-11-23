@@ -1,29 +1,14 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
-import type { AppRole } from "@/lib/domain";
 import { calculateCommitmentBalances, summarizeFinancialsByCurrency } from "@/lib/financial-calculations";
 
-async function assertFinanceAccess(
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  supabase: any,
-  userId: string,
-): Promise<{ role: "management" | "finance"; actorName: string }> {
-  const [{ data: profile }, { data: roles }] = await Promise.all([
-    supabase.from("profiles").select("full_name, email, is_active").eq("id", userId).maybeSingle(),
-    supabase.from("user_roles").select("role").eq("user_id", userId),
-  ]);
-  if (profile && profile.is_active === false) {
-    throw new Error("Forbidden: الحساب غير نشط");
-  }
-  const list = ((roles ?? []) as { role: AppRole }[]).map((r) => r.role);
-  if (list.includes("management")) {
-    return { role: "management", actorName: profile?.full_name || profile?.email || "الإدارة" };
-  }
-  if (list.includes("finance")) {
-    return { role: "finance", actorName: profile?.full_name || profile?.email || "المالية" };
-  }
-  throw new Error("Forbidden: الوصول للبيانات المالية مقصور على الإدارة والمالية فقط");
+import { getRoleHelper } from "@/lib/authorization";
+
+async function assertFinanceAccess(supabase: Parameters<typeof getRoleHelper>[0], userId: string) {
+  const access = await getRoleHelper(supabase, userId);
+  if (access.role === "engineer") throw new Error("Forbidden: الوصول للبيانات المالية مقصور على الإدارة والمالية فقط");
+  return access;
 }
 
 const currencyEnum = z.enum(["LYD", "USD", "EUR", "TND", "TRY", "EGP"]);

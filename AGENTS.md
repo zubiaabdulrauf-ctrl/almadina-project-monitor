@@ -28,3 +28,9 @@ use the editor.
   own key and store it in Secrets.
 - **Secrets.** Lovable manages them. Do not put secret values in the repo.
 <!-- LOVABLE:END -->
+
+## Authorization architecture
+- Resolve permissions through the shared authorization helper using the authenticated client, failing closed on errors; database/storage RLS remains the final authority.
+- Scope every engineer list and report query before execution, and reject unassigned detail IDs before reading; never depend on UI filtering.
+- Select explicit project columns and store tender notes separately under financial RLS, so direct database reads cannot expose legacy financial notes.
+- Only authenticated RPC bridge modules (*.functions.ts) are excluded from the server-directory client import guard; server-only modules and handler secrets remain protected.

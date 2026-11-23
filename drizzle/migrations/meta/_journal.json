@@ -8,6 +8,13 @@
       "when": 1795344598452,
       "tag": "0000_almadina_core_schema_and_seed",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1795416159459,
+      "tag": "0001_enforce_assigned_projects_and_finance_isolation",
+      "breakpoints": true
     }
   ]
 }

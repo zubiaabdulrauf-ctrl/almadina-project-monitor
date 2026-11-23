@@ -1,7 +1,8 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
-import type { AppRole } from "@/lib/domain";
+import { getRoleHelper } from "@/lib/authorization";
+import { assertProjectAccess, PROJECT_COLUMNS, scopeProjectQuery } from "@/lib/access-control";
 import { summarizeFinancialsByCurrency, type CurrencyFinancialSummary } from "@/lib/financial-calculations";
 
 const reportInputSchema = z.object({
@@ -15,25 +16,10 @@ export const generatePeriodReport = createServerFn({ method: "GET" })
   .inputValidator((input: z.infer<typeof reportInputSchema>) => reportInputSchema.parse(input))
   .handler(async ({ data, context }) => {
     const { supabase, userId } = context;
-    const [{ data: profile }, { data: roles }, { data: assignments }] = await Promise.all([
-      supabase.from("profiles").select("is_active").eq("id", userId).maybeSingle(),
-      supabase.from("user_roles").select("role").eq("user_id", userId),
-      supabase.from("project_assignments").select("project_id").eq("user_id", userId),
-    ]);
-    if (profile && profile.is_active === false) throw new Error("Forbidden");
-    const roleList = (roles ?? []).map((r) => r.role as AppRole);
-    const role: AppRole | null = roleList.includes("management")
-      ? "management"
-      : roleList.includes("finance")
-        ? "finance"
-        : roleList.includes("engineer")
-          ? "engineer"
-          : null;
-    if (!role) throw new Error("Forbidden");
+    const { role, assignedProjectIds: assignedIds } = await getRoleHelper(supabase, userId);
+    if (data.projectId) assertProjectAccess(role, assignedIds, data.projectId);
 
-    const assignedIds = (assignments ?? []).map((a) => a.project_id);
-
-    const qProjects = supabase.from("projects").select("*").eq("is_archived", false).order("code");
+    const qProjects = supabase.from("projects").select(PROJECT_COLUMNS).eq("is_archived", false).order("code");
     const qMilestones = supabase.from("project_milestones").select("*");
     const qUpdates = supabase
       .from("progress_updates")
@@ -43,6 +29,11 @@ export const generatePeriodReport = createServerFn({ method: "GET" })
       .order("update_date", { ascending: false });
     const qIssues = supabase.from("project_issues").select("*").order("created_at", { ascending: false });
 
+    scopeProjectQuery(qProjects, role, assignedIds, "id");
+    scopeProjectQuery(qMilestones, role, assignedIds);
+    scopeProjectQuery(qUpdates, role, assignedIds);
+    scopeProjectQuery(qIssues, role, assignedIds);
+
     if (data.projectId) {
       qProjects.eq("id", data.projectId);
       qMilestones.eq("project_id", data.projectId);
@@ -50,12 +41,14 @@ export const generatePeriodReport = createServerFn({ method: "GET" })
       qIssues.eq("project_id", data.projectId);
     }
 
-    const [{ data: projects }, { data: milestones }, { data: updates }, { data: issues }] = await Promise.all([
+    const [{ data: projects, error: projectError }, { data: milestones, error: milestoneError }, { data: updates, error: updateError }, { data: issues, error: issueError }] = await Promise.all([
       qProjects,
       qMilestones,
       qUpdates,
       qIssues,
     ]);
+
+    if (projectError || milestoneError || updateError || issueError) throw new Error("Unable to read authorized report data");
 
     const filteredProjects =
       role === "engineer"

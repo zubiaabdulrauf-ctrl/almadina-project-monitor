@@ -4,31 +4,14 @@ import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import type { AppRole } from "@/lib/domain";
 import { summarizeFinancialsByCurrency, type CurrencyFinancialSummary } from "@/lib/financial-calculations";
 
-async function getRoleHelper(
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  supabase: any,
-  userId: string,
-): Promise<{ role: AppRole; actorName: string; assignedProjectIds: string[] }> {
-  const [{ data: profile }, { data: roles }, { data: assignments }] = await Promise.all([
-    supabase.from("profiles").select("full_name, email, is_active").eq("id", userId).maybeSingle(),
-    supabase.from("user_roles").select("role").eq("user_id", userId),
-    supabase.from("project_assignments").select("project_id").eq("user_id", userId),
-  ]);
-  if (profile && profile.is_active === false) {
-    throw new Error("الحساب غير نشط.");
-  }
-  const roleList = ((roles ?? []) as { role: AppRole }[]).map((r) => r.role);
-  const role: AppRole | null = roleList.includes("management")
-    ? "management"
-    : roleList.includes("finance")
-      ? "finance"
-      : roleList.includes("engineer")
-        ? "engineer"
-        : null;
-  if (!role) throw new Error("Forbidden: No assigned internal role");
-  const actorName = profile?.full_name || profile?.email || "مستخدم";
-  const assignedProjectIds = ((assignments ?? []) as { project_id: string }[]).map((a) => a.project_id);
-  return { role, actorName, assignedProjectIds };
+import { getRoleHelper } from "@/lib/authorization";
+import { assertProjectAccess, PROJECT_COLUMNS, scopeProjectQuery } from "@/lib/access-control";
+
+async function getTenderNotes(supabase: Parameters<typeof getRoleHelper>[0], role: AppRole, ids: string[]) {
+  if (role === "engineer" || ids.length === 0) return new Map<string, string | null>();
+  const { data, error } = await supabase.from("project_financial_notes").select("project_id, tenders_notes").in("project_id", ids);
+  if (error) throw new Error(error.message);
+  return new Map((data ?? []).map((note) => [note.project_id, note.tenders_notes]));
 }
 
 export const getDashboardOverview = createServerFn({ method: "GET" })
@@ -44,14 +27,15 @@ export const getDashboardOverview = createServerFn({ method: "GET" })
       { data: issues },
       { data: assignments },
     ] = await Promise.all([
-      supabase.from("projects").select("*").order("code", { ascending: true, nullsFirst: false }),
-      supabase.from("project_milestones").select("*").order("planned_end", { ascending: true, nullsFirst: false }),
-      supabase.from("progress_updates").select("*").order("update_date", { ascending: false }).limit(20),
-      supabase.from("project_issues").select("*").order("created_at", { ascending: false }),
-      supabase.from("project_assignments").select("project_id, user_id, is_primary"),
+      scopeProjectQuery(supabase.from("projects").select(PROJECT_COLUMNS).order("code", { ascending: true, nullsFirst: false }), role, assignedProjectIds, "id"),
+      scopeProjectQuery(supabase.from("project_milestones").select("*").order("planned_end", { ascending: true, nullsFirst: false }), role, assignedProjectIds, "project_id"),
+      scopeProjectQuery(supabase.from("progress_updates").select("*").order("update_date", { ascending: false }).limit(20), role, assignedProjectIds, "project_id"),
+      scopeProjectQuery(supabase.from("project_issues").select("*").order("created_at", { ascending: false }), role, assignedProjectIds, "project_id"),
+      scopeProjectQuery(supabase.from("project_assignments").select("project_id, user_id, is_primary"), role, assignedProjectIds, "project_id"),
     ]);
 
     if (projErr) throw new Error(projErr.message);
+    const notes = await getTenderNotes(supabase, role, (projects ?? []).map((p) => p.id));
 
     // Strictly omit financial data for engineers — never even query financial tables for engineers
     let financialSummary: CurrencyFinancialSummary[] | null = null;
@@ -73,7 +57,7 @@ export const getDashboardOverview = createServerFn({ method: "GET" })
     return {
       role,
       assignedProjectIds,
-      projects: projects ?? [],
+      projects: (projects ?? []).map((p) => ({ ...p, tenders_notes: notes.get(p.id) ?? null })),
       milestones: milestones ?? [],
       recentUpdates: updates ?? [],
       issues: issues ?? [],
@@ -89,17 +73,18 @@ export const listProjects = createServerFn({ method: "GET" })
     const { role, assignedProjectIds } = await getRoleHelper(supabase, userId);
 
     const [{ data: projects, error }, { data: milestones }, { data: issues }, { data: assignments }] = await Promise.all([
-      supabase.from("projects").select("*").order("code", { ascending: true, nullsFirst: false }),
-      supabase.from("project_milestones").select("id, project_id, status, planned_end, actual_end"),
-      supabase.from("project_issues").select("id, project_id, resolution_status, severity, requires_management_decision"),
-      supabase.from("project_assignments").select("project_id, user_id, profiles(full_name, email)"),
+      scopeProjectQuery(supabase.from("projects").select(PROJECT_COLUMNS).order("code", { ascending: true, nullsFirst: false }), role, assignedProjectIds, "id"),
+      scopeProjectQuery(supabase.from("project_milestones").select("id, project_id, status, planned_end, actual_end"), role, assignedProjectIds, "project_id"),
+      scopeProjectQuery(supabase.from("project_issues").select("id, project_id, resolution_status, severity, requires_management_decision"), role, assignedProjectIds, "project_id"),
+      scopeProjectQuery(supabase.from("project_assignments").select("project_id, user_id, profiles(full_name, email)"), role, assignedProjectIds, "project_id"),
     ]);
     if (error) throw new Error(error.message);
+    const notes = await getTenderNotes(supabase, role, (projects ?? []).map((p) => p.id));
 
     return {
       role,
       assignedProjectIds,
-      projects: projects ?? [],
+      projects: (projects ?? []).map((p) => ({ ...p, tenders_notes: notes.get(p.id) ?? null })),
       milestones: milestones ?? [],
       issues: issues ?? [],
       assignments: assignments ?? [],
@@ -113,14 +98,17 @@ export const getProjectDetail = createServerFn({ method: "GET" })
     const { supabase, userId } = context;
     const { role, assignedProjectIds } = await getRoleHelper(supabase, userId);
 
-    const { data: project, error: projErr } = await supabase
+    assertProjectAccess(role, assignedProjectIds, data.projectId);
+    const { data: row, error: projErr } = await supabase
       .from("projects")
-      .select("*")
+      .select(PROJECT_COLUMNS)
       .eq("id", data.projectId)
       .maybeSingle();
 
     if (projErr) throw new Error(projErr.message);
-    if (!project) throw new Error("المشروع غير موجود");
+    if (!row) throw new Error("المشروع غير موجود");
+    const notes = await getTenderNotes(supabase, role, [data.projectId]);
+    const project = { ...row, tenders_notes: notes.get(data.projectId) ?? null };
 
     const isAssigned = assignedProjectIds.includes(data.projectId);
     const canEditEngineering = role === "management" || (role === "engineer" && isAssigned);
@@ -245,12 +233,11 @@ export const saveProject = createServerFn({ method: "POST" })
           progress_percent: data.progress_percent ?? null,
           current_activities: data.current_activities || null,
           next_stages: data.next_stages || null,
-          tenders_notes: data.tenders_notes || null,
           is_archived: false,
           created_by: userId,
           updated_by: userId,
         })
-        .select("*")
+        .select(PROJECT_COLUMNS)
         .single();
       if (error) throw new Error(error.message);
 
@@ -265,7 +252,11 @@ export const saveProject = createServerFn({ method: "POST" })
         actor_id: userId,
         actor_name: actorName,
       });
-      return created;
+      if (data.tenders_notes !== undefined) {
+        const { error: noteError } = await supabase.from("project_financial_notes").upsert({ project_id: created.id, tenders_notes: data.tenders_notes ?? null });
+        if (noteError) throw new Error(noteError.message);
+      }
+      return { ...created, tenders_notes: data.tenders_notes ?? null };
     }
 
     const canEdit = role === "management" || (role === "engineer" && assignedProjectIds.includes(data.id));
@@ -287,7 +278,6 @@ export const saveProject = createServerFn({ method: "POST" })
             progress_percent: data.progress_percent ?? null,
             current_activities: data.current_activities ?? null,
             next_stages: data.next_stages ?? null,
-            tenders_notes: data.tenders_notes ?? null,
             is_archived: data.is_archived ?? false,
             updated_by: userId,
           }
@@ -297,7 +287,6 @@ export const saveProject = createServerFn({ method: "POST" })
             progress_percent: data.progress_percent ?? null,
             current_activities: data.current_activities ?? null,
             next_stages: data.next_stages ?? null,
-            tenders_notes: data.tenders_notes ?? null,
             updated_by: userId,
           };
 
@@ -305,7 +294,7 @@ export const saveProject = createServerFn({ method: "POST" })
       .from("projects")
       .update(updatePayload)
       .eq("id", data.id)
-      .select("*")
+      .select(PROJECT_COLUMNS)
       .single();
     if (error) throw new Error(error.message);
 
@@ -322,7 +311,11 @@ export const saveProject = createServerFn({ method: "POST" })
       actor_id: userId,
       actor_name: actorName,
     });
-    return updated;
+    if (role === "management" && data.tenders_notes !== undefined) {
+      const { error: noteError } = await supabase.from("project_financial_notes").upsert({ project_id: updated.id, tenders_notes: data.tenders_notes ?? null });
+      if (noteError) throw new Error(noteError.message);
+    }
+    return { ...updated, tenders_notes: role === "management" ? data.tenders_notes ?? null : null };
   });
 
 const milestoneSchema = z.object({
@@ -370,7 +363,7 @@ export const saveMilestone = createServerFn({ method: "POST" })
     };
 
     const res = data.id
-      ? await supabase.from("project_milestones").update(payload).eq("id", data.id).select("*").single()
+      ? await supabase.from("project_milestones").update(payload).eq("id", data.id).eq("project_id", data.project_id).select("*").single()
       : await supabase.from("project_milestones").insert({ ...payload, created_by: userId }).select("*").single();
 
     if (res.error) throw new Error(res.error.message);
@@ -400,7 +393,7 @@ export const deleteMilestone = createServerFn({ method: "POST" })
     if (role !== "management" && !(role === "engineer" && assignedProjectIds.includes(data.project_id))) {
       throw new Error("Forbidden");
     }
-    const { error } = await supabase.from("project_milestones").delete().eq("id", data.id);
+    const { error } = await supabase.from("project_milestones").delete().eq("id", data.id).eq("project_id", data.project_id);
     if (error) throw new Error(error.message);
     await supabase.from("audit_logs").insert({
       project_id: data.project_id,
@@ -518,7 +511,7 @@ export const saveProjectIssue = createServerFn({ method: "POST" })
     };
 
     const res = data.id
-      ? await supabase.from("project_issues").update(payload).eq("id", data.id).select("*").single()
+      ? await supabase.from("project_issues").update(payload).eq("id", data.id).eq("project_id", data.project_id).select("*").single()
       : await supabase.from("project_issues").insert({ ...payload, created_by: userId }).select("*").single();
     if (res.error) throw new Error(res.error.message);
 
@@ -582,6 +575,7 @@ export const registerProjectAttachment = createServerFn({ method: "POST" })
     if (role !== "management" && !(role === "engineer" && assignedProjectIds.includes(data.project_id))) {
       throw new Error("Forbidden");
     }
+    if (!data.file_path.startsWith(`${data.project_id}/`)) throw new Error("Forbidden: Invalid project attachment path");
     const { data: created, error } = await supabase
       .from("project_attachments")
       .insert({
@@ -625,8 +619,11 @@ export const deleteProjectAttachment = createServerFn({ method: "POST" })
     if (role !== "management" && !(role === "engineer" && assignedProjectIds.includes(data.project_id))) {
       throw new Error("Forbidden");
     }
-    await supabase.storage.from("project-files").remove([data.file_path]);
-    const { error } = await supabase.from("project_attachments").delete().eq("id", data.id);
+    const { data: attachment, error: lookupError } = await supabase.from("project_attachments").select("file_path").eq("id", data.id).eq("project_id", data.project_id).single();
+    if (lookupError || !attachment) throw new Error("Forbidden");
+    const { error: storageError } = await supabase.storage.from("project-files").remove([attachment.file_path]);
+    if (storageError) throw new Error(storageError.message);
+    const { error } = await supabase.from("project_attachments").delete().eq("id", data.id).eq("project_id", data.project_id);
     if (error) throw new Error(error.message);
 
     await supabase.from("audit_logs").insert({

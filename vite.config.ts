@@ -11,6 +11,9 @@ import { defineConfig } from "@lovable.dev/vite-tanstack-config";
 
 export default defineConfig({
   tanstackStart: {
+    // These modules expose authenticated RPC bridges; handler bodies are stripped from the client.
+    // Keep all other server-directory and *.server.* import protection intact.
+    importProtection: { client: { excludeFiles: ["**/src/server/*.functions.ts"] } },
     // Redirect TanStack Start's bundled server entry to src/server.ts (our SSR error wrapper).
     // nitro/vite builds from this
     server: { entry: "server" },

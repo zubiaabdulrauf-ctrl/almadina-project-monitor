@@ -15,26 +15,22 @@ export interface UserContextPayload {
   hasSetupKeyConfigured: boolean;
 }
 
-function pickHighestRole(roles: AppRole[]): AppRole | null {
-  if (roles.includes("management")) return "management";
-  if (roles.includes("finance")) return "finance";
-  if (roles.includes("engineer")) return "engineer";
-  return null;
-}
+import { resolveAccessRole } from "@/lib/access-control";
 
 export const getCurrentUserContext = createServerFn({ method: "GET" })
   .middleware([requireSupabaseAuth])
   .handler(async ({ context }): Promise<UserContextPayload> => {
     const { supabase, userId, claims } = context;
 
-    const [{ data: profile }, { data: roleRows }, { data: assignmentRows }] = await Promise.all([
+    const [{ data: profile, error: profileError }, { data: roleRows, error: roleError }, { data: assignmentRows, error: assignmentError }] = await Promise.all([
       supabase.from("profiles").select("id, email, full_name, job_title, is_active").eq("id", userId).maybeSingle(),
       supabase.from("user_roles").select("role").eq("user_id", userId),
       supabase.from("project_assignments").select("project_id").eq("user_id", userId),
     ]);
 
+    if (profileError || roleError || assignmentError) throw new Error("Unable to verify user permissions");
     const roles = (roleRows ?? []).map((r) => r.role as AppRole);
-    const role = pickHighestRole(roles);
+    const role = resolveAccessRole(roles);
     const assignedProjectIds = (assignmentRows ?? []).map((a) => a.project_id);
 
     let hasManagementAdmin = role === "management";

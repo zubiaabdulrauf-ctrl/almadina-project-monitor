@@ -498,6 +498,32 @@ export type Database = {
           },
         ]
       }
+      project_financial_notes: {
+        Row: {
+          project_id: string
+          tenders_notes: string | null
+          updated_at: string
+        }
+        Insert: {
+          project_id: string
+          tenders_notes?: string | null
+          updated_at?: string
+        }
+        Update: {
+          project_id?: string
+          tenders_notes?: string | null
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "project_financial_notes_project_id_fkey"
+            columns: ["project_id"]
+            isOneToOne: true
+            referencedRelation: "projects"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       project_issues: {
         Row: {
           created_at: string
@@ -853,6 +879,10 @@ export type Database = {
       }
       is_assigned_engineer: {
         Args: { _project_id: string; _user_id: string }
+        Returns: boolean
+      }
+      is_financial_attachment_path: {
+        Args: { _path: string }
         Returns: boolean
       }
       is_internal_user: { Args: { _user_id: string }; Returns: boolean }
