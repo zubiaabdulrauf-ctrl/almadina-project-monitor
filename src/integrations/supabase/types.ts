@@ -28,6 +28,7 @@ export type Database = {
           project_id: string | null
           summary_ar: string
         }
+        ComputedFields: never
         Insert: {
           action: string
           actor_id?: string | null
@@ -85,6 +86,7 @@ export type Database = {
           updated_at: string
           updated_by: string | null
         }
+        ComputedFields: never
         Insert: {
           amount: number
           approval_date: string
@@ -153,6 +155,7 @@ export type Database = {
           notes: string | null
           project_id: string
         }
+        ComputedFields: never
         Insert: {
           as_of_date?: string
           created_at?: string
@@ -202,6 +205,7 @@ export type Database = {
           updated_at: string
           updated_by: string | null
         }
+        ComputedFields: never
         Insert: {
           amount: number
           attachment_name?: string | null
@@ -266,6 +270,7 @@ export type Database = {
           phone: string | null
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           email: string
@@ -302,8 +307,15 @@ export type Database = {
           period_type: string
           progress_percent: number | null
           project_id: string
+          review_notes: string | null
+          review_status: string
+          reviewed_at: string | null
+          reviewed_by: string | null
+          source: string
+          source_details: string | null
           update_date: string
         }
+        ComputedFields: never
         Insert: {
           blockers_or_delays?: string | null
           created_at?: string
@@ -317,6 +329,12 @@ export type Database = {
           period_type?: string
           progress_percent?: number | null
           project_id: string
+          review_notes?: string | null
+          review_status?: string
+          reviewed_at?: string | null
+          reviewed_by?: string | null
+          source?: string
+          source_details?: string | null
           update_date?: string
         }
         Update: {
@@ -332,6 +350,12 @@ export type Database = {
           period_type?: string
           progress_percent?: number | null
           project_id?: string
+          review_notes?: string | null
+          review_status?: string
+          reviewed_at?: string | null
+          reviewed_by?: string | null
+          source?: string
+          source_details?: string | null
           update_date?: string
         }
         Relationships: [
@@ -360,6 +384,7 @@ export type Database = {
           project_id: string
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           assigned_by?: string | null
           created_at?: string
@@ -409,6 +434,7 @@ export type Database = {
           uploaded_by: string | null
           uploaded_by_name: string | null
         }
+        ComputedFields: never
         Insert: {
           caption?: string | null
           category?: string
@@ -472,6 +498,7 @@ export type Database = {
           id: string
           project_id: string
         }
+        ComputedFields: never
         Insert: {
           author_id?: string | null
           author_name?: string | null
@@ -504,6 +531,7 @@ export type Database = {
           tenders_notes: string | null
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           project_id: string
           tenders_notes?: string | null
@@ -542,6 +570,7 @@ export type Database = {
           updated_at: string
           updated_by: string | null
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           created_by?: string | null
@@ -605,6 +634,7 @@ export type Database = {
           updated_at: string
           updated_by: string | null
         }
+        ComputedFields: never
         Insert: {
           actual_end?: string | null
           actual_start?: string | null
@@ -675,6 +705,7 @@ export type Database = {
           updated_at: string
           updated_by: string | null
         }
+        ComputedFields: never
         Insert: {
           code?: string | null
           created_at?: string
@@ -749,6 +780,7 @@ export type Database = {
           updated_at: string
           updated_by: string | null
         }
+        ComputedFields: never
         Insert: {
           amount: number
           attachment_name?: string | null
@@ -806,6 +838,7 @@ export type Database = {
           role: Database["public"]["Enums"]["app_role"]
           status: string
         }
+        ComputedFields: never
         Insert: {
           accepted_at?: string | null
           assigned_project_ids?: string[]
@@ -840,6 +873,7 @@ export type Database = {
           role: Database["public"]["Enums"]["app_role"]
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           assigned_by?: string | null
           created_at?: string
@@ -866,10 +900,12 @@ export type Database = {
         Args: { _project_id: string; _user_id: string }
         Returns: boolean
       }
+      can_read_financials: { Args: { _user_id: string }; Returns: boolean }
       can_view_engineering_details: {
         Args: { _project_id: string; _user_id: string }
         Returns: boolean
       }
+      can_write_financials: { Args: { _user_id: string }; Returns: boolean }
       has_role: {
         Args: {
           _role: Database["public"]["Enums"]["app_role"]

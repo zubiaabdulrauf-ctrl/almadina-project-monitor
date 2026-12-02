@@ -31,6 +31,7 @@ use the editor.
 
 ## Authorization architecture
 - Resolve permissions through the shared authorization helper using the authenticated client, failing closed on errors; database/storage RLS remains the final authority.
-- Scope every engineer list and report query before execution, and reject unassigned detail IDs before reading; never depend on UI filtering.
-- Select explicit project columns and store tender notes separately under financial RLS, so direct database reads cannot expose legacy financial notes.
+- Separate financial read access (all active internal roles) from financial write access (Management and Finance only) in both server functions and database/storage RLS.
+- Route engineer progress submissions through a pending review status enforced by RLS and database triggers so only Management can approve updates and change official project progress.
+- Select explicit project columns and store tender notes in `project_financial_notes` under financial RLS rather than reading the deprecated `projects.tenders_notes` column.
 - Only authenticated RPC bridge modules (*.functions.ts) are excluded from the server-directory client import guard; server-only modules and handler secrets remain protected.

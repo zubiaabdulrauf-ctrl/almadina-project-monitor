@@ -13,6 +13,7 @@ import { Textarea } from "@/components/ui/textarea";
 import {
   IssueStatusBadge,
   MilestoneStatusBadge,
+  ProgressReviewBadge,
   ProjectStatusBadge,
   SeverityBadge,
 } from "@/components/StatusBadge";
@@ -26,11 +27,13 @@ import {
   formatTimestamp,
   ISSUE_KIND_LABELS,
   NOT_SET_AR,
+  PROGRESS_SOURCE_LABELS,
   PROJECT_TYPE_LABELS,
   type IssueKind,
   type IssueSeverity,
   type IssueStatus,
   type MilestoneStatus,
+  type ProgressSource,
   type ProjectType,
 } from "@/lib/domain";
 import {
@@ -40,6 +43,7 @@ import {
   deleteProjectAttachment,
   getProjectDetail,
   registerProjectAttachment,
+  reviewProgressUpdate,
   saveMilestone,
   saveProjectIssue,
 } from "@/server/projects.functions";
@@ -89,6 +93,8 @@ function ProjectDetailPage() {
 
   const [updDate, setUpdDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [updPeriod, setUpdPeriod] = useState<"weekly" | "monthly" | "ad_hoc">("weekly");
+  const [updSource, setUpdSource] = useState<ProgressSource>("site_visit");
+  const [updSourceDetails, setUpdSourceDetails] = useState("");
   const [updPct, setUpdPct] = useState("");
   const [updDesc, setUpdDesc] = useState("");
   const [updNext, setUpdNext] = useState("");
@@ -110,6 +116,7 @@ function ProjectDetailPage() {
   const runSaveMilestone = useServerFn(saveMilestone);
   const runDelMilestone = useServerFn(deleteMilestone);
   const runCreateUpdate = useServerFn(createProgressUpdate);
+  const runReviewUpdate = useServerFn(reviewProgressUpdate);
   const runSaveIssue = useServerFn(saveProjectIssue);
   const runAddComment = useServerFn(addProjectComment);
   const runRegisterAttachment = useServerFn(registerProjectAttachment);
@@ -161,18 +168,35 @@ function ProjectDetailPage() {
           next_planned_activity: updNext.trim() || null,
           blockers_or_delays: updBlock.trim() || null,
           delay_reason: updReason.trim() || null,
-          sync_project_progress: pct !== null,
+          source: updSource,
+          source_details: updSourceDetails.trim() || null,
+          sync_project_progress: data.role === "management" && pct !== null,
         },
       });
-      toast.success("تم تسجيل التحديث الهندسي");
+      toast.success(
+        data.role === "management"
+          ? "تم تسجيل واعتماد التحديث الهندسي"
+          : "تم إرسال التحديث بانتظار اعتماد الإدارة العليا",
+      );
       setUpdDesc("");
       setUpdNext("");
       setUpdBlock("");
       setUpdReason("");
       setUpdPct("");
+      setUpdSourceDetails("");
       refresh();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "تعذر الحفظ");
+    }
+  }
+
+  async function handleReviewUpdate(id: string, decision: "approved" | "rejected") {
+    try {
+      await runReviewUpdate({ data: { id, decision, apply_progress_percent: decision === "approved" } });
+      toast.success(decision === "approved" ? "تم اعتماد التحديث" : "تم رفض التحديث");
+      refresh();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "تعذر تنفيذ الإجراء");
     }
   }
 
@@ -551,14 +575,19 @@ function ProjectDetailPage() {
           </TabsContent>
 
           <TabsContent value="updates" className="space-y-4">
-            {data.canEditEngineering && (
+            {data.canSubmitProgress && (
               <Card>
                 <CardHeader className="pb-2">
                   <CardTitle className="text-base">تسجيل تحديث إنجاز جديد</CardTitle>
+                  {data.role === "engineer" && (
+                    <CardDescription>
+                      يُرسل التحديث بحالة "بانتظار اعتماد الإدارة" ولا تتعدل النسبة الرسمية إلا بعد الاعتماد.
+                    </CardDescription>
+                  )}
                 </CardHeader>
                 <CardContent>
                   <form onSubmit={handleAddUpdate} className="space-y-3">
-                    <div className="grid gap-3 sm:grid-cols-3">
+                    <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
                       <Input type="date" dir="ltr" value={updDate} onChange={(e) => setUpdDate(e.target.value)} required />
                       <select
                         value={updPeriod}
@@ -568,6 +597,15 @@ function ProjectDetailPage() {
                         <option value="weekly">تحديث أسبوعي</option>
                         <option value="monthly">تحديث شهري</option>
                         <option value="ad_hoc">زيارة ميدانية</option>
+                      </select>
+                      <select
+                        value={updSource}
+                        onChange={(e) => setUpdSource(e.target.value as ProgressSource)}
+                        className="h-9 rounded-md border border-input bg-background px-2.5 text-sm"
+                      >
+                        {(Object.keys(PROGRESS_SOURCE_LABELS) as ProgressSource[]).map((key) => (
+                          <option key={key} value={key}>{PROGRESS_SOURCE_LABELS[key].ar}</option>
+                        ))}
                       </select>
                       <Input
                         type="number"
@@ -579,6 +617,11 @@ function ProjectDetailPage() {
                         placeholder="نسبة الإنجاز % (اختياري)"
                       />
                     </div>
+                    <Input
+                      value={updSourceDetails}
+                      onChange={(e) => setUpdSourceDetails(e.target.value)}
+                      placeholder="تفاصيل مصدر التحديث (اختياري — مثال: اتصال أو تقرير موقع)"
+                    />
                     <Textarea rows={2} value={updDesc} onChange={(e) => setUpdDesc(e.target.value)} placeholder="وصف الأعمال المنجزة *" required />
                     <div className="grid gap-3 sm:grid-cols-3">
                       <Input value={updNext} onChange={(e) => setUpdNext(e.target.value)} placeholder="النشاط القادم" />
@@ -605,13 +648,23 @@ function ProjectDetailPage() {
                         <span className="font-semibold text-primary">
                           {formatDateShort(u.update_date)} •{" "}
                           {u.period_type === "weekly" ? "أسبوعي" : u.period_type === "monthly" ? "شهري" : "ميداني"}
+                          {" • "}
+                          {PROGRESS_SOURCE_LABELS[u.source as ProgressSource]?.ar ?? u.source}
                         </span>
-                        <span>
-                          {u.progress_percent !== null ? `الإنجاز: ${u.progress_percent}% • ` : ""}
-                          {u.created_by_name}
-                        </span>
+                        <div className="flex items-center gap-2">
+                          <span>
+                            {u.progress_percent !== null ? `الإنجاز: ${u.progress_percent}% • ` : ""}
+                            {u.created_by_name}
+                          </span>
+                          <ProgressReviewBadge status={u.review_status} />
+                        </div>
                       </div>
                       <p>{u.description}</p>
+                      {u.source_details && (
+                        <p className="text-xs text-muted-foreground">
+                          <strong>تفاصيل المصدر:</strong> {u.source_details}
+                        </p>
+                      )}
                       {u.next_planned_activity && (
                         <p className="text-xs text-muted-foreground">
                           <strong>النشاط القادم:</strong> {u.next_planned_activity}
@@ -622,6 +675,12 @@ function ProjectDetailPage() {
                           <strong>المعوقات/التأخير:</strong> {u.blockers_or_delays}
                           {u.delay_reason ? ` (${u.delay_reason})` : ""}
                         </p>
+                      )}
+                      {data.canApproveProgress && u.review_status === "pending" && (
+                        <div className="flex items-center gap-2 pt-2">
+                          <Button size="sm" onClick={() => handleReviewUpdate(u.id, "approved")}>اعتماد التحديث</Button>
+                          <Button size="sm" variant="outline" onClick={() => handleReviewUpdate(u.id, "rejected")}>رفض</Button>
+                        </div>
                       )}
                     </CardContent>
                   </Card>
@@ -803,11 +862,15 @@ function ProjectDetailPage() {
                   <div>
                     <CardTitle className="text-base">الموقف المالي للمشروع (Pay-As-You-Go)</CardTitle>
                     <CardDescription>
-                      عرض حصري للإدارة والمالية — إدارة السجلات التفصيلية متاحة من اللوحة المالية.
+                      {data.canManageFinancials
+                        ? "إدارة السجلات التفصيلية متاحة من اللوحة المالية."
+                        : "عرض للقراءة فقط — تسجيل وتعديل السجلات المالية مقصور على الإدارة والمالية."}
                     </CardDescription>
                   </div>
                   <Button asChild size="sm">
-                    <Link to="/finance">تسجيل عروض / التزامات / دفعات</Link>
+                    <Link to="/finance">
+                      {data.canManageFinancials ? "تسجيل عروض / التزامات / دفعات" : "فتح اللوحة المالية (قراءة فقط)"}
+                    </Link>
                   </Button>
                 </CardHeader>
                 <CardContent className="space-y-3">

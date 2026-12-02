@@ -2,7 +2,7 @@ import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { getRoleHelper } from "@/lib/authorization";
-import { assertProjectAccess, PROJECT_COLUMNS, scopeProjectQuery } from "@/lib/access-control";
+import { assertProjectAccess, canReadFinancials, PROJECT_COLUMNS } from "@/lib/access-control";
 import { summarizeFinancialsByCurrency, type CurrencyFinancialSummary } from "@/lib/financial-calculations";
 
 const reportInputSchema = z.object({
@@ -16,23 +16,19 @@ export const generatePeriodReport = createServerFn({ method: "GET" })
   .inputValidator((input: z.infer<typeof reportInputSchema>) => reportInputSchema.parse(input))
   .handler(async ({ data, context }) => {
     const { supabase, userId } = context;
-    const { role, assignedProjectIds: assignedIds } = await getRoleHelper(supabase, userId);
-    if (data.projectId) assertProjectAccess(role, assignedIds, data.projectId);
+    const { role } = await getRoleHelper(supabase, userId);
+    assertProjectAccess(role);
 
     const qProjects = supabase.from("projects").select(PROJECT_COLUMNS).eq("is_archived", false).order("code");
     const qMilestones = supabase.from("project_milestones").select("*");
     const qUpdates = supabase
       .from("progress_updates")
       .select("*")
+      .eq("review_status", "approved")
       .gte("update_date", data.fromDate)
       .lte("update_date", data.toDate)
       .order("update_date", { ascending: false });
     const qIssues = supabase.from("project_issues").select("*").order("created_at", { ascending: false });
-
-    scopeProjectQuery(qProjects, role, assignedIds, "id");
-    scopeProjectQuery(qMilestones, role, assignedIds);
-    scopeProjectQuery(qUpdates, role, assignedIds);
-    scopeProjectQuery(qIssues, role, assignedIds);
 
     if (data.projectId) {
       qProjects.eq("id", data.projectId);
@@ -50,12 +46,8 @@ export const generatePeriodReport = createServerFn({ method: "GET" })
 
     if (projectError || milestoneError || updateError || issueError) throw new Error("Unable to read authorized report data");
 
-    const filteredProjects =
-      role === "engineer"
-        ? (projects ?? []).filter((p) => assignedIds.includes(p.id))
-        : (projects ?? []);
+    const filteredProjects = projects ?? [];
 
-    // Strictly omit ALL financial data for Engineers
     let financialPeriod: {
       overall: CurrencyFinancialSummary[];
       periodPayments: {
@@ -79,7 +71,7 @@ export const generatePeriodReport = createServerFn({ method: "GET" })
       }[];
     } | null = null;
 
-    if (role === "management" || role === "finance") {
+    if (canReadFinancials(role)) {
       const qQ = supabase.from("supplier_quotations").select("id, project_id, amount, currency, status");
       const qC = supabase.from("financial_commitments").select("id, project_id, supplier_name, approval_reference, approval_date, amount, invoiced_amount, currency, status");
       const qP = supabase.from("financial_payments").select("id, project_id, commitment_id, supplier_name, payment_reference, payment_date, amount, currency");

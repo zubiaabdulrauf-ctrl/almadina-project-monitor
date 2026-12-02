@@ -15,6 +15,13 @@
       "when": 1795416159459,
       "tag": "0001_enforce_assigned_projects_and_finance_isolation",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1796221666704,
+      "tag": "0002_all_projects_visibility_and_progress_approval",
+      "breakpoints": true
     }
   ]
 }

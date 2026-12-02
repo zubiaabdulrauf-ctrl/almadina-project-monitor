@@ -1,23 +1,65 @@
-import type { AppRole } from "@/lib/domain";
+import type { AppRole, ProgressReviewStatus } from "@/lib/domain";
 
-// Management is explicit full access; an engineer role never inherits finance access.
+// Role precedence: management > finance > engineer.
 export function resolveAccessRole(roles: AppRole[]): AppRole | null {
   if (roles.includes("management")) return "management";
-  if (roles.includes("engineer")) return "engineer";
   if (roles.includes("finance")) return "finance";
+  if (roles.includes("engineer")) return "engineer";
   return null;
 }
 
-export function assertProjectAccess(role: AppRole, assignedIds: string[], projectId: string) {
-  if (role === "engineer" && !assignedIds.includes(projectId)) {
-    throw new Error("Forbidden: المشروع غير مسند إليك");
+export function canViewAllProjects(role: AppRole | null | undefined): boolean {
+  return role === "management" || role === "finance" || role === "engineer";
+}
+
+export function canReadFinancials(role: AppRole | null | undefined): boolean {
+  return role === "management" || role === "finance" || role === "engineer";
+}
+
+export function canWriteFinancials(role: AppRole | null | undefined): boolean {
+  return role === "management" || role === "finance";
+}
+
+export function canSubmitProgressUpdate(role: AppRole | null | undefined): boolean {
+  return role === "management" || role === "engineer";
+}
+
+export function canApproveProgressUpdate(role: AppRole | null | undefined): boolean {
+  return role === "management";
+}
+
+export function getInitialProgressReviewStatus(role: AppRole): ProgressReviewStatus {
+  return role === "management" ? "approved" : "pending";
+}
+
+export function shouldSyncOfficialProjectProgress(role: AppRole, syncRequested: boolean): boolean {
+  return role === "management" && syncRequested;
+}
+
+export function canViewProgressUpdate(
+  role: AppRole,
+  userId: string,
+  update: { review_status: string; created_by: string | null },
+): boolean {
+  return role === "management" || update.review_status === "approved" || update.created_by === userId;
+}
+
+export function assertProjectAccess(role: AppRole | null | undefined) {
+  if (!canViewAllProjects(role)) {
+    throw new Error("Forbidden: الوصول مقصور على المستخدمين الداخليين المصرح لهم");
   }
 }
 
-export function scopeProjectQuery<T extends { in: (column: string, values: string[]) => T }>(
-  query: T, role: AppRole, assignedIds: string[], column = "project_id",
-): T {
-  return role === "engineer" ? query.in(column, assignedIds) : query;
+export function assertFinanceWriteAccess(role: AppRole | null | undefined) {
+  if (!canWriteFinancials(role)) {
+    throw new Error("Forbidden: تعديل السجلات المالية مقصور على الإدارة والمالية فقط");
+  }
+}
+
+export function assertProgressApprovalAccess(role: AppRole | null | undefined) {
+  if (!canApproveProgressUpdate(role)) {
+    throw new Error("Forbidden: اعتماد تحديثات الإنجاز مقصور على الإدارة العليا فقط");
+  }
 }
 
 // Never SELECT * on projects: the retired tender-notes column is not granted to app users.

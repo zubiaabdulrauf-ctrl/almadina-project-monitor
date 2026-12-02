@@ -33,7 +33,12 @@ function DashboardPage() {
   const queryClient = useQueryClient();
 
   if (data.role === "management") {
-    return <ExecutiveDashboard data={data} />;
+    return (
+      <ExecutiveDashboard
+        data={data}
+        onRefresh={() => void queryClient.invalidateQueries({ queryKey: ["dashboard-overview"] })}
+      />
+    );
   }
 
   if (data.role === "engineer") {

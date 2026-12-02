@@ -1,4 +1,7 @@
+import { useState } from "react";
 import { Link } from "@tanstack/react-router";
+import { useServerFn } from "@tanstack/react-start";
+import { toast } from "sonner";
 import {
   AlertTriangle,
   Building2,
@@ -12,6 +15,7 @@ import { Button } from "@/components/ui/button";
 import {
   IssueStatusBadge,
   MilestoneStatusBadge,
+  ProgressReviewBadge,
   ProjectStatusBadge,
   SeverityBadge,
 } from "@/components/StatusBadge";
@@ -21,10 +25,13 @@ import {
   formatDateShort,
   formatTargetDate,
   NOT_SET_AR,
+  PROGRESS_SOURCE_LABELS,
   PROJECT_TYPE_LABELS,
+  type ProgressSource,
   type ProjectType,
 } from "@/lib/domain";
 import type { CurrencyFinancialSummary } from "@/lib/financial-calculations";
+import { reviewProgressUpdate } from "@/server/projects.functions";
 
 interface DashboardData {
   projects: {
@@ -59,6 +66,21 @@ interface DashboardData {
     progress_percent: number | null;
     description: string;
     created_by_name: string | null;
+    review_status: string;
+    source: string;
+    source_details: string | null;
+  }[];
+  pendingUpdates: {
+    id: string;
+    project_id: string;
+    update_date: string;
+    period_type: string;
+    progress_percent: number | null;
+    description: string;
+    created_by_name: string | null;
+    review_status: string;
+    source: string;
+    source_details: string | null;
   }[];
   issues: {
     id: string;
@@ -72,9 +94,30 @@ interface DashboardData {
   financialSummary: CurrencyFinancialSummary[] | null;
 }
 
-export function ExecutiveDashboard({ data }: { data: DashboardData }) {
+export function ExecutiveDashboard({
+  data,
+  onRefresh,
+}: {
+  data: DashboardData;
+  onRefresh?: () => void;
+}) {
+  const runReview = useServerFn(reviewProgressUpdate);
+  const [reviewingId, setReviewingId] = useState<string | null>(null);
   const activeProjects = data.projects.filter((p) => !p.is_archived);
   const projectMap = new Map(activeProjects.map((p) => [p.id, p]));
+
+  async function handleReview(id: string, decision: "approved" | "rejected") {
+    setReviewingId(id);
+    try {
+      await runReview({ data: { id, decision, apply_progress_percent: decision === "approved" } });
+      toast.success(decision === "approved" ? "تم اعتماد التحديث وتحديث نسبة الإنجاز الرسمية" : "تم رفض التحديث");
+      onRefresh?.();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "تعذر تنفيذ الإجراء");
+    } finally {
+      setReviewingId(null);
+    }
+  }
 
   const delayedProjects = activeProjects.filter((p) => p.status === "delayed");
   const unknownDateProjects = activeProjects.filter((p) => !p.target_completion_date);
@@ -175,16 +218,63 @@ export function ExecutiveDashboard({ data }: { data: DashboardData }) {
         <Card>
           <CardContent className="pt-5">
             <div className="flex items-center justify-between">
-              <span className="text-xs font-medium text-muted-foreground">آخر التحديثات الهندسية</span>
+              <span className="text-xs font-medium text-muted-foreground">تحديثات بانتظار الاعتماد</span>
               <ClipboardList className="size-4 text-gold" />
             </div>
             <p className="mt-2 text-3xl font-bold text-foreground tabular-nums-mono">
-              {data.recentUpdates.length}
+              {data.pendingUpdates.length}
             </p>
-            <p className="mt-1 text-xs text-muted-foreground">تحديثات أسبوعية وشهرية مسجلة</p>
+            <p className="mt-1 text-xs text-muted-foreground">
+              إجمالي التحديثات الأخيرة: {data.recentUpdates.length}
+            </p>
           </CardContent>
         </Card>
       </div>
+
+      {/* Central Management Progress Approvals Queue */}
+      {data.pendingUpdates.length > 0 && (
+        <Card className="border-warning/45">
+          <CardHeader className="pb-3">
+            <CardTitle className="text-base">
+              طلبات اعتماد تحديثات الإنجاز ({data.pendingUpdates.length})
+            </CardTitle>
+            <CardDescription>
+              لا تتغير نسبة الإنجاز الرسمية ولا تظهر التحديثات في التقارير إلا بعد اعتماد الإدارة العليا.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-3">
+            {data.pendingUpdates.map((u) => (
+              <div key={u.id} className="flex flex-wrap items-start justify-between gap-3 rounded-md border border-border p-3 text-sm">
+                <div className="space-y-1">
+                  <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                    <span className="font-semibold text-primary">
+                      {projectMap.get(u.project_id)?.name_ar ?? "مشروع"}
+                    </span>
+                    <span>• {formatDateShort(u.update_date)}</span>
+                    <span>• {PROGRESS_SOURCE_LABELS[u.source as ProgressSource]?.ar ?? u.source}</span>
+                    {u.progress_percent !== null && (
+                      <span className="font-semibold text-foreground">• مقترح الإنجاز: {u.progress_percent}%</span>
+                    )}
+                  </div>
+                  <p>{u.description}</p>
+                  <p className="text-xs text-muted-foreground">
+                    مُقدَّم من: {u.created_by_name || NOT_SET_AR}
+                    {u.source_details ? ` (${u.source_details})` : ""}
+                  </p>
+                </div>
+                <div className="flex items-center gap-2">
+                  <Button size="sm" disabled={reviewingId === u.id} onClick={() => handleReview(u.id, "approved")}>
+                    اعتماد
+                  </Button>
+                  <Button size="sm" variant="outline" disabled={reviewingId === u.id} onClick={() => handleReview(u.id, "rejected")}>
+                    رفض
+                  </Button>
+                </div>
+              </div>
+            ))}
+          </CardContent>
+        </Card>
+      )}
 
       {/* Financial Snapshot (Management Only) */}
       {data.financialSummary && (
@@ -415,10 +505,13 @@ export function ExecutiveDashboard({ data }: { data: DashboardData }) {
                     <span className="font-semibold text-primary">
                       {projectMap.get(u.project_id)?.name_ar ?? "مشروع"}
                     </span>
-                    <span>
-                      {formatDateShort(u.update_date)}
-                      {u.progress_percent !== null ? ` • ${u.progress_percent}%` : ""}
-                    </span>
+                    <div className="flex items-center gap-2">
+                      <span>
+                        {formatDateShort(u.update_date)}
+                        {u.progress_percent !== null ? ` • ${u.progress_percent}%` : ""}
+                      </span>
+                      <ProgressReviewBadge status={u.review_status} />
+                    </div>
                   </div>
                   <p className="mt-1 line-clamp-2 text-sm text-foreground">{u.description}</p>
                   {u.created_by_name && (

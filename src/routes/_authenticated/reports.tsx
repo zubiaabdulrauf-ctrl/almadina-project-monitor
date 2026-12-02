@@ -157,7 +157,7 @@ function ReportsPage() {
 
           <Card className="print-break-inside-avoid">
             <CardHeader className="pb-2">
-              <CardTitle className="text-base">التحديثات المسجلة خلال الفترة ({data.updates.length})</CardTitle>
+              <CardTitle className="text-base">التحديثات المعتمدة خلال الفترة ({data.updates.length})</CardTitle>
             </CardHeader>
             <CardContent className="space-y-2 text-sm">
               {data.updates.length === 0 ? (
@@ -178,7 +178,7 @@ function ReportsPage() {
           {data.financialPeriod && (
             <Card className="print-break-inside-avoid border-gold/40">
               <CardHeader className="pb-2">
-                <CardTitle className="text-base">الملخص المالي للفترة (خاص بالإدارة والمالية)</CardTitle>
+                <CardTitle className="text-base">الملخص المالي للفترة (الدفع حسب التنفيذ)</CardTitle>
               </CardHeader>
               <CardContent className="space-y-3 text-sm">
                 {data.financialPeriod.overall.map((row) => (

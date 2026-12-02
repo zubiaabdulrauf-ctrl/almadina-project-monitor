@@ -12,6 +12,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { CommitmentStatusBadge, QuotationStatusBadge } from "@/components/StatusBadge";
 import {
   canRoleAccessFinancials,
+  canRoleManageFinancials,
   CURRENCIES,
   formatCurrencyAmount,
   formatDateShort,
@@ -44,6 +45,7 @@ export const Route = createFileRoute("/_authenticated/finance")({
 function FinancePage() {
   const { data: userCtx } = useSuspenseQuery(userContextQueryOptions);
   const allowed = canRoleAccessFinancials(userCtx.role);
+  const canManage = canRoleManageFinancials(userCtx.role);
   const [projectFilter, setProjectFilter] = useState("all");
   const [currencyFilter, setCurrencyFilter] = useState("all");
   const queryClient = useQueryClient();
@@ -110,7 +112,7 @@ function FinancePage() {
             <span>غير مصرح بالوصول إلى البيانات المالية</span>
           </CardTitle>
           <CardDescription>
-            الوصول للبيانات والتقارير المالية مقصور حصراً على الإدارة العليا والقسم المالي.
+            الوصول للبيانات والتقارير المالية مقصور حصراً على المستخدمين الداخليين المصرح لهم.
           </CardDescription>
         </CardHeader>
         <CardContent>
@@ -293,6 +295,12 @@ function FinancePage() {
           الالتزامات والدفعات بعد اعتمادها رسمياً وفق إجراءات الشركة المعتادة فقط، ولا يوجد أي سير
           عمل اعتماد داخلي أو ميزانيات تقديرية مفترضة. الإنفاق التراكمي = إجمالي المدفوع + رصيد
           الالتزامات المعتمدة المتبقية (دون ازدواجية احتساب ودون إدراج عروض الأسعار).
+          {!canManage && (
+            <span className="mt-1 block font-semibold text-primary">
+              وضع العرض للقراءة فقط: يمكنك الاطلاع على كافة البيانات المالية للمشاريع، بينما يقتصر
+              تسجيل أو تعديل السجلات المالية على الإدارة العليا وقسم المالية.
+            </span>
+          )}
         </p>
       </div>
 
@@ -410,28 +418,30 @@ function FinancePage() {
         </TabsContent>
 
         <TabsContent value="commitments" className="space-y-4">
-          <Card>
-            <CardHeader className="pb-2">
-              <CardTitle className="text-base">تسجيل التزام مالي / أمر شراء معتمد</CardTitle>
-            </CardHeader>
-            <CardContent>
-              <form onSubmit={handleSaveCommitment} className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-                <select value={cProject || firstProjectId} onChange={(e) => setCProject(e.target.value)} className="h-9 rounded-md border border-input bg-background px-2 text-sm">
-                  {activeProjects.map((p) => <option key={p.id} value={p.id}>{p.name_ar}</option>)}
-                </select>
-                <Input placeholder="المورد *" value={cSupplier} onChange={(e) => setCSupplier(e.target.value)} required />
-                <Input placeholder="مرجع الاعتماد / أمر الشراء *" dir="ltr" value={cRef} onChange={(e) => setCRef(e.target.value)} required />
-                <Input type="date" dir="ltr" value={cDate} onChange={(e) => setCDate(e.target.value)} required />
-                <Input type="number" step="0.01" min="0.01" dir="ltr" placeholder="القيمة المعتمدة *" value={cAmt} onChange={(e) => setCAmt(e.target.value)} required />
-                <Input type="number" step="0.01" min="0" dir="ltr" placeholder="القيمة المفوترة (اختياري)" value={cInv} onChange={(e) => setCInv(e.target.value)} />
-                <select value={cCurr} onChange={(e) => setCCurr(e.target.value as CurrencyCode)} className="h-9 rounded-md border border-input bg-background px-2 text-sm">
-                  {CURRENCIES.map((c) => <option key={c.code} value={c.code}>{c.code}</option>)}
-                </select>
-                <Input placeholder="الوصف *" value={cDesc} onChange={(e) => setCDesc(e.target.value)} required />
-                <Button type="submit" size="sm" className="lg:col-span-4 justify-self-start">تسجيل الالتزام</Button>
-              </form>
-            </CardContent>
-          </Card>
+          {canManage && (
+            <Card>
+              <CardHeader className="pb-2">
+                <CardTitle className="text-base">تسجيل التزام مالي / أمر شراء معتمد</CardTitle>
+              </CardHeader>
+              <CardContent>
+                <form onSubmit={handleSaveCommitment} className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                  <select value={cProject || firstProjectId} onChange={(e) => setCProject(e.target.value)} className="h-9 rounded-md border border-input bg-background px-2 text-sm">
+                    {activeProjects.map((p) => <option key={p.id} value={p.id}>{p.name_ar}</option>)}
+                  </select>
+                  <Input placeholder="المورد *" value={cSupplier} onChange={(e) => setCSupplier(e.target.value)} required />
+                  <Input placeholder="مرجع الاعتماد / أمر الشراء *" dir="ltr" value={cRef} onChange={(e) => setCRef(e.target.value)} required />
+                  <Input type="date" dir="ltr" value={cDate} onChange={(e) => setCDate(e.target.value)} required />
+                  <Input type="number" step="0.01" min="0.01" dir="ltr" placeholder="القيمة المعتمدة *" value={cAmt} onChange={(e) => setCAmt(e.target.value)} required />
+                  <Input type="number" step="0.01" min="0" dir="ltr" placeholder="القيمة المفوترة (اختياري)" value={cInv} onChange={(e) => setCInv(e.target.value)} />
+                  <select value={cCurr} onChange={(e) => setCCurr(e.target.value as CurrencyCode)} className="h-9 rounded-md border border-input bg-background px-2 text-sm">
+                    {CURRENCIES.map((c) => <option key={c.code} value={c.code}>{c.code}</option>)}
+                  </select>
+                  <Input placeholder="الوصف *" value={cDesc} onChange={(e) => setCDesc(e.target.value)} required />
+                  <Button type="submit" size="sm" className="lg:col-span-4 justify-self-start">تسجيل الالتزام</Button>
+                </form>
+              </CardContent>
+            </Card>
+          )}
           <Card>
             <CardContent className="overflow-x-auto pt-4">
               <table className="w-full min-w-[700px] text-right text-sm">
@@ -468,34 +478,36 @@ function FinancePage() {
         </TabsContent>
 
         <TabsContent value="payments" className="space-y-4">
-          <Card>
-            <CardHeader className="pb-2">
-              <CardTitle className="text-base">تسجيل دفعة مالية (مع منع تكرار رقم المرجع)</CardTitle>
-            </CardHeader>
-            <CardContent>
-              <form onSubmit={handleSavePayment} className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-                <select value={pProject || firstProjectId} onChange={(e) => setPProject(e.target.value)} className="h-9 rounded-md border border-input bg-background px-2 text-sm">
-                  {activeProjects.map((p) => <option key={p.id} value={p.id}>{p.name_ar}</option>)}
-                </select>
-                <select value={pCommit} onChange={(e) => setPCommit(e.target.value)} className="h-9 rounded-md border border-input bg-background px-2 text-sm">
-                  <option value="">دفعة مباشرة (بدون التزام مرتبط)</option>
-                  {(data?.commitments ?? []).map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.approval_reference} — {c.supplier_name} ({c.currency})
-                    </option>
-                  ))}
-                </select>
-                <Input placeholder="المورد *" value={pSupplier} onChange={(e) => setPSupplier(e.target.value)} required />
-                <Input placeholder="مرجع الدفعة الفريد *" dir="ltr" value={pRef} onChange={(e) => setPRef(e.target.value)} required />
-                <Input type="date" dir="ltr" value={pDate} onChange={(e) => setPDate(e.target.value)} required />
-                <Input type="number" step="0.01" min="0.01" dir="ltr" placeholder="المبلغ *" value={pAmt} onChange={(e) => setPAmt(e.target.value)} required />
-                <select value={pCurr} onChange={(e) => setPCurr(e.target.value as CurrencyCode)} className="h-9 rounded-md border border-input bg-background px-2 text-sm">
-                  {CURRENCIES.map((c) => <option key={c.code} value={c.code}>{c.code}</option>)}
-                </select>
-                <Button type="submit" size="sm">تسجيل الدفعة</Button>
-              </form>
-            </CardContent>
-          </Card>
+          {canManage && (
+            <Card>
+              <CardHeader className="pb-2">
+                <CardTitle className="text-base">تسجيل دفعة مالية (مع منع تكرار رقم المرجع)</CardTitle>
+              </CardHeader>
+              <CardContent>
+                <form onSubmit={handleSavePayment} className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                  <select value={pProject || firstProjectId} onChange={(e) => setPProject(e.target.value)} className="h-9 rounded-md border border-input bg-background px-2 text-sm">
+                    {activeProjects.map((p) => <option key={p.id} value={p.id}>{p.name_ar}</option>)}
+                  </select>
+                  <select value={pCommit} onChange={(e) => setPCommit(e.target.value)} className="h-9 rounded-md border border-input bg-background px-2 text-sm">
+                    <option value="">دفعة مباشرة (بدون التزام مرتبط)</option>
+                    {(data?.commitments ?? []).map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.approval_reference} — {c.supplier_name} ({c.currency})
+                      </option>
+                    ))}
+                  </select>
+                  <Input placeholder="المورد *" value={pSupplier} onChange={(e) => setPSupplier(e.target.value)} required />
+                  <Input placeholder="مرجع الدفعة الفريد *" dir="ltr" value={pRef} onChange={(e) => setPRef(e.target.value)} required />
+                  <Input type="date" dir="ltr" value={pDate} onChange={(e) => setPDate(e.target.value)} required />
+                  <Input type="number" step="0.01" min="0.01" dir="ltr" placeholder="المبلغ *" value={pAmt} onChange={(e) => setPAmt(e.target.value)} required />
+                  <select value={pCurr} onChange={(e) => setPCurr(e.target.value as CurrencyCode)} className="h-9 rounded-md border border-input bg-background px-2 text-sm">
+                    {CURRENCIES.map((c) => <option key={c.code} value={c.code}>{c.code}</option>)}
+                  </select>
+                  <Button type="submit" size="sm">تسجيل الدفعة</Button>
+                </form>
+              </CardContent>
+            </Card>
+          )}
           <Card>
             <CardContent className="overflow-x-auto pt-4">
               <table className="w-full min-w-[650px] text-right text-sm">
@@ -527,26 +539,28 @@ function FinancePage() {
         </TabsContent>
 
         <TabsContent value="quotations" className="space-y-4">
-          <Card>
-            <CardHeader className="pb-2">
-              <CardTitle className="text-base">تسجيل عرض سعر مورد</CardTitle>
-            </CardHeader>
-            <CardContent>
-              <form onSubmit={handleSaveQuote} className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-                <select value={qProject || firstProjectId} onChange={(e) => setQProject(e.target.value)} className="h-9 rounded-md border border-input bg-background px-2 text-sm">
-                  {activeProjects.map((p) => <option key={p.id} value={p.id}>{p.name_ar}</option>)}
-                </select>
-                <Input placeholder="المورد (مثال: المحيط / النجمة) *" value={qSupplier} onChange={(e) => setQSupplier(e.target.value)} required />
-                <Input placeholder="رقم العرض *" dir="ltr" value={qRef} onChange={(e) => setQRef(e.target.value)} required />
-                <Input type="date" dir="ltr" value={qDate} onChange={(e) => setQDate(e.target.value)} required />
-                <Input type="number" step="0.01" min="0.01" dir="ltr" placeholder="القيمة *" value={qAmt} onChange={(e) => setQAmt(e.target.value)} required />
-                <select value={qCurr} onChange={(e) => setQCurr(e.target.value as CurrencyCode)} className="h-9 rounded-md border border-input bg-background px-2 text-sm">
-                  {CURRENCIES.map((c) => <option key={c.code} value={c.code}>{c.code}</option>)}
-                </select>
-                <Button type="submit" size="sm">حفظ عرض السعر</Button>
-              </form>
-            </CardContent>
-          </Card>
+          {canManage && (
+            <Card>
+              <CardHeader className="pb-2">
+                <CardTitle className="text-base">تسجيل عرض سعر مورد</CardTitle>
+              </CardHeader>
+              <CardContent>
+                <form onSubmit={handleSaveQuote} className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                  <select value={qProject || firstProjectId} onChange={(e) => setQProject(e.target.value)} className="h-9 rounded-md border border-input bg-background px-2 text-sm">
+                    {activeProjects.map((p) => <option key={p.id} value={p.id}>{p.name_ar}</option>)}
+                  </select>
+                  <Input placeholder="المورد (مثال: المحيط / النجمة) *" value={qSupplier} onChange={(e) => setQSupplier(e.target.value)} required />
+                  <Input placeholder="رقم العرض *" dir="ltr" value={qRef} onChange={(e) => setQRef(e.target.value)} required />
+                  <Input type="date" dir="ltr" value={qDate} onChange={(e) => setQDate(e.target.value)} required />
+                  <Input type="number" step="0.01" min="0.01" dir="ltr" placeholder="القيمة *" value={qAmt} onChange={(e) => setQAmt(e.target.value)} required />
+                  <select value={qCurr} onChange={(e) => setQCurr(e.target.value as CurrencyCode)} className="h-9 rounded-md border border-input bg-background px-2 text-sm">
+                    {CURRENCIES.map((c) => <option key={c.code} value={c.code}>{c.code}</option>)}
+                  </select>
+                  <Button type="submit" size="sm">حفظ عرض السعر</Button>
+                </form>
+              </CardContent>
+            </Card>
+          )}
           <Card>
             <CardContent className="overflow-x-auto pt-4">
               <table className="w-full min-w-[650px] text-right text-sm">
@@ -578,25 +592,61 @@ function FinancePage() {
         </TabsContent>
 
         <TabsContent value="forecasts" className="space-y-4">
+          {canManage && (
+            <Card>
+              <CardHeader className="pb-2">
+                <CardTitle className="text-base">تسجيل تقدير اختياري للمتبقي حتى الإنجاز (Forecast-to-Complete)</CardTitle>
+                <CardDescription>تقدير استرشادي فقط ولا يُعد ميزانية معتمدة.</CardDescription>
+              </CardHeader>
+              <CardContent>
+                <form onSubmit={handleSaveForecast} className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                  <select value={fProject || firstProjectId} onChange={(e) => setFProject(e.target.value)} className="h-9 rounded-md border border-input bg-background px-2 text-sm">
+                    {activeProjects.map((p) => <option key={p.id} value={p.id}>{p.name_ar}</option>)}
+                  </select>
+                  <Input type="number" step="0.01" min="0" dir="ltr" placeholder="القيمة التقديرية للمتبقي" value={fAmt} onChange={(e) => setFAmt(e.target.value)} required />
+                  <select value={fCurr} onChange={(e) => setFCurr(e.target.value as CurrencyCode)} className="h-9 rounded-md border border-input bg-background px-2 text-sm">
+                    {CURRENCIES.map((c) => <option key={c.code} value={c.code}>{c.code}</option>)}
+                  </select>
+                  <div className="flex gap-2">
+                    <Input placeholder="ملاحظات" value={fNotes} onChange={(e) => setFNotes(e.target.value)} />
+                    <Button type="submit" size="sm">حفظ</Button>
+                  </div>
+                </form>
+              </CardContent>
+            </Card>
+          )}
           <Card>
-            <CardHeader className="pb-2">
-              <CardTitle className="text-base">تسجيل تقدير اختياري للمتبقي حتى الإنجاز (Forecast-to-Complete)</CardTitle>
-              <CardDescription>تقدير استرشادي فقط ولا يُعد ميزانية معتمدة.</CardDescription>
-            </CardHeader>
-            <CardContent>
-              <form onSubmit={handleSaveForecast} className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-                <select value={fProject || firstProjectId} onChange={(e) => setFProject(e.target.value)} className="h-9 rounded-md border border-input bg-background px-2 text-sm">
-                  {activeProjects.map((p) => <option key={p.id} value={p.id}>{p.name_ar}</option>)}
-                </select>
-                <Input type="number" step="0.01" min="0" dir="ltr" placeholder="القيمة التقديرية للمتبقي" value={fAmt} onChange={(e) => setFAmt(e.target.value)} required />
-                <select value={fCurr} onChange={(e) => setFCurr(e.target.value as CurrencyCode)} className="h-9 rounded-md border border-input bg-background px-2 text-sm">
-                  {CURRENCIES.map((c) => <option key={c.code} value={c.code}>{c.code}</option>)}
-                </select>
-                <div className="flex gap-2">
-                  <Input placeholder="ملاحظات" value={fNotes} onChange={(e) => setFNotes(e.target.value)} />
-                  <Button type="submit" size="sm">حفظ</Button>
-                </div>
-              </form>
+            <CardContent className="overflow-x-auto pt-4">
+              <table className="w-full min-w-[600px] text-right text-sm">
+                <thead>
+                  <tr className="border-b border-border text-xs text-muted-foreground">
+                    <th className="py-2">المشروع</th>
+                    <th className="py-2">التاريخ</th>
+                    <th className="py-2">التقدير المتبقي</th>
+                    <th className="py-2">ملاحظات</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-border">
+                  {(data?.forecasts ?? []).length === 0 ? (
+                    <tr>
+                      <td colSpan={4} className="py-6 text-center text-muted-foreground">
+                        لا توجد تقديرات مسجلة بعد.
+                      </td>
+                    </tr>
+                  ) : (
+                    (data?.forecasts ?? []).map((f) => (
+                      <tr key={f.id}>
+                        <td className="py-2.5">{projectMap.get(f.project_id)?.name_ar}</td>
+                        <td className="py-2.5 text-xs">{formatDateShort(f.as_of_date)}</td>
+                        <td dir="ltr" className="py-2.5 text-right tabular-nums-mono">
+                          {formatCurrencyAmount(Number(f.estimated_remaining_amount), f.currency)}
+                        </td>
+                        <td className="py-2.5 text-xs text-muted-foreground">{f.notes || "—"}</td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
             </CardContent>
           </Card>
         </TabsContent>

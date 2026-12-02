@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   canRoleAccessFinancials,
+  canRoleManageFinancials,
   computeMilestoneScheduleVariance,
   formatTargetDate,
 } from "@/lib/domain";
@@ -92,10 +93,15 @@ describe("Schedule variance & missing dates", () => {
 });
 
 describe("Role financial access rule", () => {
-  it("allows only management and finance to access financials, never engineers or unassigned users", () => {
+  it("allows all internal roles to view financials, but restricts financial writes to management and finance", () => {
     expect(canRoleAccessFinancials("management")).toBe(true);
     expect(canRoleAccessFinancials("finance")).toBe(true);
-    expect(canRoleAccessFinancials("engineer")).toBe(false);
+    expect(canRoleAccessFinancials("engineer")).toBe(true);
     expect(canRoleAccessFinancials(null)).toBe(false);
+
+    expect(canRoleManageFinancials("management")).toBe(true);
+    expect(canRoleManageFinancials("finance")).toBe(true);
+    expect(canRoleManageFinancials("engineer")).toBe(false);
+    expect(canRoleManageFinancials(null)).toBe(false);
   });
 });

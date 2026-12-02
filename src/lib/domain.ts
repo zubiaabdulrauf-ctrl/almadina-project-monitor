@@ -17,6 +17,8 @@ export type IssueKind = "issue" | "risk" | "decision";
 export type CurrencyCode = "LYD" | "USD" | "EUR" | "TND" | "TRY" | "EGP";
 export type QuotationStatus = "pending" | "under_review" | "accepted_externally" | "superseded" | "rejected";
 export type CommitmentStatus = "active" | "partially_paid" | "fully_paid" | "cancelled";
+export type ProgressReviewStatus = "pending" | "approved" | "rejected";
+export type ProgressSource = "site_visit" | "phone" | "report" | "photo" | "other";
 
 export const CURRENCIES: { code: CurrencyCode; labelAr: string; labelEn: string }[] = [
   { code: "LYD", labelAr: "دينار ليبي", labelEn: "LYD" },
@@ -92,6 +94,20 @@ export const COMMITMENT_STATUS_LABELS: Record<CommitmentStatus, { ar: string; en
   cancelled: { ar: "ملغي", en: "Cancelled" },
 };
 
+export const PROGRESS_REVIEW_STATUS_LABELS: Record<ProgressReviewStatus, { ar: string; en: string }> = {
+  pending: { ar: "بانتظار اعتماد الإدارة", en: "Pending Approval" },
+  approved: { ar: "معتمد", en: "Approved" },
+  rejected: { ar: "مرفوض", en: "Rejected" },
+};
+
+export const PROGRESS_SOURCE_LABELS: Record<ProgressSource, { ar: string; en: string }> = {
+  site_visit: { ar: "زيارة ميدانية", en: "Site Visit" },
+  phone: { ar: "اتصال هاتفي", en: "Phone Call" },
+  report: { ar: "تقرير مكتوب", en: "Written Report" },
+  photo: { ar: "صور موقع", en: "Site Photos" },
+  other: { ar: "مصدر آخر", en: "Other" },
+};
+
 export const NOT_SET_AR = "لم يُحدد";
 export const NOT_SET_BI = "لم يُحدد / Not set";
 
@@ -161,6 +177,10 @@ export function formatCurrencyAmount(amount: number, currency: string = "LYD"): 
 }
 
 export function canRoleAccessFinancials(role: AppRole | null | undefined): boolean {
+  return role === "management" || role === "finance" || role === "engineer";
+}
+
+export function canRoleManageFinancials(role: AppRole | null | undefined): boolean {
   return role === "management" || role === "finance";
 }
 

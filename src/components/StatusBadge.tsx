@@ -4,6 +4,7 @@ import {
   ISSUE_SEVERITY_LABELS,
   ISSUE_STATUS_LABELS,
   MILESTONE_STATUS_LABELS,
+  PROGRESS_REVIEW_STATUS_LABELS,
   PROJECT_STATUS_LABELS,
   QUOTATION_STATUS_LABELS,
   ROLE_LABELS,
@@ -12,6 +13,7 @@ import {
   type IssueSeverity,
   type IssueStatus,
   type MilestoneStatus,
+  type ProgressReviewStatus,
   type ProjectStatus,
   type QuotationStatus,
 } from "@/lib/domain";
@@ -138,6 +140,21 @@ export function CommitmentStatusBadge({ status }: { status: string }) {
         : status === "cancelled"
           ? TONE.neutral
           : TONE.primary;
+  return (
+    <Badge variant="outline" className={cn("font-medium", tone)}>
+      {label}
+    </Badge>
+  );
+}
+
+export function ProgressReviewBadge({ status }: { status: string }) {
+  const label = PROGRESS_REVIEW_STATUS_LABELS[status as ProgressReviewStatus]?.ar ?? status;
+  const tone =
+    status === "approved"
+      ? TONE.success
+      : status === "rejected"
+        ? TONE.danger
+        : TONE.warning;
   return (
     <Badge variant="outline" className={cn("font-medium", tone)}>
       {label}

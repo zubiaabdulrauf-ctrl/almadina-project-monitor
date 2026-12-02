@@ -4,10 +4,19 @@ import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { calculateCommitmentBalances, summarizeFinancialsByCurrency } from "@/lib/financial-calculations";
 
 import { getRoleHelper } from "@/lib/authorization";
+import { assertFinanceWriteAccess, canReadFinancials, canWriteFinancials } from "@/lib/access-control";
 
-async function assertFinanceAccess(supabase: Parameters<typeof getRoleHelper>[0], userId: string) {
+async function assertFinanceRead(supabase: Parameters<typeof getRoleHelper>[0], userId: string) {
   const access = await getRoleHelper(supabase, userId);
-  if (access.role === "engineer") throw new Error("Forbidden: الوصول للبيانات المالية مقصور على الإدارة والمالية فقط");
+  if (!canReadFinancials(access.role)) {
+    throw new Error("Forbidden: الوصول للبيانات المالية مقصور على المستخدمين الداخليين المصرح لهم");
+  }
+  return access;
+}
+
+async function assertFinanceWrite(supabase: Parameters<typeof getRoleHelper>[0], userId: string) {
+  const access = await getRoleHelper(supabase, userId);
+  assertFinanceWriteAccess(access.role);
   return access;
 }
 
@@ -20,7 +29,7 @@ export const getFinanceDashboard = createServerFn({ method: "GET" })
   )
   .handler(async ({ data, context }) => {
     const { supabase, userId } = context;
-    await assertFinanceAccess(supabase, userId);
+    const { role } = await assertFinanceRead(supabase, userId);
 
     const pid = data?.projectId;
     const qProjects = supabase.from("projects").select("id, code, name_ar, name_en, location, status, is_archived").order("code");
@@ -75,6 +84,8 @@ export const getFinanceDashboard = createServerFn({ method: "GET" })
     }));
 
     return {
+      role,
+      canManageFinancials: canWriteFinancials(role),
       projects: projects ?? [],
       quotations: safeQuotes,
       commitments: safeCommitments,
@@ -105,7 +116,7 @@ export const saveQuotation = createServerFn({ method: "POST" })
   .inputValidator((input: z.infer<typeof quotationSchema>) => quotationSchema.parse(input))
   .handler(async ({ data, context }) => {
     const { supabase, userId } = context;
-    const { actorName } = await assertFinanceAccess(supabase, userId);
+    const { actorName } = await assertFinanceWrite(supabase, userId);
 
     const payload = {
       project_id: data.project_id,
@@ -162,7 +173,7 @@ export const saveCommitment = createServerFn({ method: "POST" })
   .inputValidator((input: z.infer<typeof commitmentSchema>) => commitmentSchema.parse(input))
   .handler(async ({ data, context }) => {
     const { supabase, userId } = context;
-    const { actorName } = await assertFinanceAccess(supabase, userId);
+    const { actorName } = await assertFinanceWrite(supabase, userId);
 
     const payload = {
       project_id: data.project_id,
@@ -235,7 +246,7 @@ export const savePayment = createServerFn({ method: "POST" })
   .inputValidator((input: z.infer<typeof paymentSchema>) => paymentSchema.parse(input))
   .handler(async ({ data, context }) => {
     const { supabase, userId } = context;
-    const { actorName } = await assertFinanceAccess(supabase, userId);
+    const { actorName } = await assertFinanceWrite(supabase, userId);
 
     // Check currency match if linked to a commitment
     if (data.commitment_id) {
@@ -324,7 +335,7 @@ export const saveForecast = createServerFn({ method: "POST" })
   .inputValidator((input: z.infer<typeof forecastSchema>) => forecastSchema.parse(input))
   .handler(async ({ data, context }) => {
     const { supabase, userId } = context;
-    const { actorName } = await assertFinanceAccess(supabase, userId);
+    const { actorName } = await assertFinanceWrite(supabase, userId);
 
     const { data: created, error } = await supabase
       .from("financial_forecasts")

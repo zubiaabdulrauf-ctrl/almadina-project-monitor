@@ -5,10 +5,19 @@ import type { AppRole } from "@/lib/domain";
 import { summarizeFinancialsByCurrency, type CurrencyFinancialSummary } from "@/lib/financial-calculations";
 
 import { getRoleHelper } from "@/lib/authorization";
-import { assertProjectAccess, PROJECT_COLUMNS, scopeProjectQuery } from "@/lib/access-control";
+import {
+  assertProgressApprovalAccess,
+  assertProjectAccess,
+  canReadFinancials,
+  canSubmitProgressUpdate,
+  canWriteFinancials,
+  getInitialProgressReviewStatus,
+  PROJECT_COLUMNS,
+  shouldSyncOfficialProjectProgress,
+} from "@/lib/access-control";
 
 async function getTenderNotes(supabase: Parameters<typeof getRoleHelper>[0], role: AppRole, ids: string[]) {
-  if (role === "engineer" || ids.length === 0) return new Map<string, string | null>();
+  if (!canReadFinancials(role) || ids.length === 0) return new Map<string, string | null>();
   const { data, error } = await supabase.from("project_financial_notes").select("project_id, tenders_notes").in("project_id", ids);
   if (error) throw new Error(error.message);
   return new Map((data ?? []).map((note) => [note.project_id, note.tenders_notes]));
@@ -19,6 +28,7 @@ export const getDashboardOverview = createServerFn({ method: "GET" })
   .handler(async ({ context }) => {
     const { supabase, userId } = context;
     const { role, assignedProjectIds } = await getRoleHelper(supabase, userId);
+    assertProjectAccess(role);
 
     const [
       { data: projects, error: projErr },
@@ -26,20 +36,23 @@ export const getDashboardOverview = createServerFn({ method: "GET" })
       { data: updates },
       { data: issues },
       { data: assignments },
+      { data: pendingUpdates },
     ] = await Promise.all([
-      scopeProjectQuery(supabase.from("projects").select(PROJECT_COLUMNS).order("code", { ascending: true, nullsFirst: false }), role, assignedProjectIds, "id"),
-      scopeProjectQuery(supabase.from("project_milestones").select("*").order("planned_end", { ascending: true, nullsFirst: false }), role, assignedProjectIds, "project_id"),
-      scopeProjectQuery(supabase.from("progress_updates").select("*").order("update_date", { ascending: false }).limit(20), role, assignedProjectIds, "project_id"),
-      scopeProjectQuery(supabase.from("project_issues").select("*").order("created_at", { ascending: false }), role, assignedProjectIds, "project_id"),
-      scopeProjectQuery(supabase.from("project_assignments").select("project_id, user_id, is_primary"), role, assignedProjectIds, "project_id"),
+      supabase.from("projects").select(PROJECT_COLUMNS).order("code", { ascending: true, nullsFirst: false }),
+      supabase.from("project_milestones").select("*").order("planned_end", { ascending: true, nullsFirst: false }),
+      supabase.from("progress_updates").select("*").order("update_date", { ascending: false }).order("created_at", { ascending: false }).limit(30),
+      supabase.from("project_issues").select("*").order("created_at", { ascending: false }),
+      supabase.from("project_assignments").select("project_id, user_id, is_primary"),
+      role === "management"
+        ? supabase.from("progress_updates").select("*").eq("review_status", "pending").order("created_at", { ascending: false }).limit(50)
+        : Promise.resolve({ data: [] as never[] }),
     ]);
 
     if (projErr) throw new Error(projErr.message);
     const notes = await getTenderNotes(supabase, role, (projects ?? []).map((p) => p.id));
 
-    // Strictly omit financial data for engineers — never even query financial tables for engineers
     let financialSummary: CurrencyFinancialSummary[] | null = null;
-    if (role === "management" || role === "finance") {
+    if (canReadFinancials(role)) {
       const [{ data: quotes }, { data: commitments }, { data: payments }, { data: forecasts }] = await Promise.all([
         supabase.from("supplier_quotations").select("id, project_id, amount, currency, status"),
         supabase.from("financial_commitments").select("id, project_id, amount, invoiced_amount, currency, status"),
@@ -60,9 +73,11 @@ export const getDashboardOverview = createServerFn({ method: "GET" })
       projects: (projects ?? []).map((p) => ({ ...p, tenders_notes: notes.get(p.id) ?? null })),
       milestones: milestones ?? [],
       recentUpdates: updates ?? [],
+      pendingUpdates: pendingUpdates ?? [],
       issues: issues ?? [],
       assignments: assignments ?? [],
       financialSummary,
+      canManageFinancials: canWriteFinancials(role),
     };
   });
 
@@ -71,12 +86,13 @@ export const listProjects = createServerFn({ method: "GET" })
   .handler(async ({ context }) => {
     const { supabase, userId } = context;
     const { role, assignedProjectIds } = await getRoleHelper(supabase, userId);
+    assertProjectAccess(role);
 
     const [{ data: projects, error }, { data: milestones }, { data: issues }, { data: assignments }] = await Promise.all([
-      scopeProjectQuery(supabase.from("projects").select(PROJECT_COLUMNS).order("code", { ascending: true, nullsFirst: false }), role, assignedProjectIds, "id"),
-      scopeProjectQuery(supabase.from("project_milestones").select("id, project_id, status, planned_end, actual_end"), role, assignedProjectIds, "project_id"),
-      scopeProjectQuery(supabase.from("project_issues").select("id, project_id, resolution_status, severity, requires_management_decision"), role, assignedProjectIds, "project_id"),
-      scopeProjectQuery(supabase.from("project_assignments").select("project_id, user_id, profiles(full_name, email)"), role, assignedProjectIds, "project_id"),
+      supabase.from("projects").select(PROJECT_COLUMNS).order("code", { ascending: true, nullsFirst: false }),
+      supabase.from("project_milestones").select("id, project_id, status, planned_end, actual_end"),
+      supabase.from("project_issues").select("id, project_id, resolution_status, severity, requires_management_decision"),
+      supabase.from("project_assignments").select("project_id, user_id, profiles(full_name, email)"),
     ]);
     if (error) throw new Error(error.message);
     const notes = await getTenderNotes(supabase, role, (projects ?? []).map((p) => p.id));
@@ -98,7 +114,7 @@ export const getProjectDetail = createServerFn({ method: "GET" })
     const { supabase, userId } = context;
     const { role, assignedProjectIds } = await getRoleHelper(supabase, userId);
 
-    assertProjectAccess(role, assignedProjectIds, data.projectId);
+    assertProjectAccess(role);
     const { data: row, error: projErr } = await supabase
       .from("projects")
       .select(PROJECT_COLUMNS)
@@ -112,7 +128,9 @@ export const getProjectDetail = createServerFn({ method: "GET" })
 
     const isAssigned = assignedProjectIds.includes(data.projectId);
     const canEditEngineering = role === "management" || (role === "engineer" && isAssigned);
-    const canViewDetails = role === "management" || role === "finance" || isAssigned;
+    const canSubmitProgress = canSubmitProgressUpdate(role);
+    const canApproveProgress = role === "management";
+    const canViewDetails = true;
 
     const [
       { data: milestones },
@@ -176,8 +194,11 @@ export const getProjectDetail = createServerFn({ method: "GET" })
       role,
       isAssigned,
       canEditEngineering,
+      canSubmitProgress,
+      canApproveProgress,
       canViewDetails,
-      canAccessFinancials: role === "management" || role === "finance",
+      canAccessFinancials: canReadFinancials(role),
+      canManageFinancials: canWriteFinancials(role),
       project,
       milestones: milestones ?? [],
       updates: updates ?? [],
@@ -282,9 +303,8 @@ export const saveProject = createServerFn({ method: "POST" })
             updated_by: userId,
           }
         : {
-            // Assigned engineer updates engineering progress & activities only
+            // Assigned engineer updates site status & activities only; official progress_percent requires management approval
             status: data.status === "archived" ? "in_progress" : data.status,
-            progress_percent: data.progress_percent ?? null,
             current_activities: data.current_activities ?? null,
             next_stages: data.next_stages ?? null,
             updated_by: userId,
@@ -418,18 +438,23 @@ const progressUpdateSchema = z.object({
   next_planned_activity: z.string().trim().max(1500).nullable().optional(),
   blockers_or_delays: z.string().trim().max(1500).nullable().optional(),
   delay_reason: z.string().trim().max(1500).nullable().optional(),
+  source: z.enum(["site_visit", "phone", "report", "photo", "other"]).default("site_visit"),
+  source_details: z.string().trim().max(300).nullable().optional(),
   sync_project_progress: z.boolean().optional(),
 });
 
 export const createProgressUpdate = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .inputValidator((input: z.infer<typeof progressUpdateSchema>) => progressUpdateSchema.parse(input))
+  .inputValidator((input: z.input<typeof progressUpdateSchema>) => progressUpdateSchema.parse(input))
   .handler(async ({ data, context }) => {
     const { supabase, userId } = context;
-    const { role, actorName, assignedProjectIds } = await getRoleHelper(supabase, userId);
-    if (role !== "management" && !(role === "engineer" && assignedProjectIds.includes(data.project_id))) {
-      throw new Error("Forbidden: يمكنك إضافة تحديثات للمشاريع المسندة إليك فقط");
+    const { role, actorName } = await getRoleHelper(supabase, userId);
+    if (!canSubmitProgressUpdate(role)) {
+      throw new Error("Forbidden: تقديم تحديثات الإنجاز مقصور على المهندسين والإدارة العليا");
     }
+
+    const reviewStatus = getInitialProgressReviewStatus(role);
+    const isManagement = role === "management";
 
     const { data: created, error } = await supabase
       .from("progress_updates")
@@ -443,6 +468,11 @@ export const createProgressUpdate = createServerFn({ method: "POST" })
         next_planned_activity: data.next_planned_activity || null,
         blockers_or_delays: data.blockers_or_delays || null,
         delay_reason: data.delay_reason || null,
+        source: data.source,
+        source_details: data.source_details || null,
+        review_status: reviewStatus,
+        reviewed_by: isManagement ? userId : null,
+        reviewed_at: isManagement ? new Date().toISOString() : null,
         created_by: userId,
         created_by_name: actorName,
       })
@@ -450,7 +480,7 @@ export const createProgressUpdate = createServerFn({ method: "POST" })
       .single();
     if (error) throw new Error(error.message);
 
-    if (data.sync_project_progress && data.progress_percent !== null && data.progress_percent !== undefined) {
+    if (shouldSyncOfficialProjectProgress(role, Boolean(data.sync_project_progress)) && data.progress_percent !== null && data.progress_percent !== undefined) {
       await supabase
         .from("projects")
         .update({ progress_percent: data.progress_percent, updated_by: userId })
@@ -463,13 +493,67 @@ export const createProgressUpdate = createServerFn({ method: "POST" })
       entity_id: created.id,
       action: "created",
       is_financial: false,
-      summary_ar: `إضافة تحديث إنجاز (${data.period_type === "weekly" ? "أسبوعي" : data.period_type === "monthly" ? "شهري" : "ميداني"})${data.progress_percent != null ? ` — ${data.progress_percent}%` : ""}`,
-      details: { update_date: data.update_date, progress_percent: data.progress_percent ?? null },
+      summary_ar: `${isManagement ? "اعتماد وإضافة" : "تقديم"} تحديث إنجاز (${data.period_type === "weekly" ? "أسبوعي" : data.period_type === "monthly" ? "شهري" : "ميداني"})${data.progress_percent != null ? ` — ${data.progress_percent}%` : ""}${isManagement ? "" : " (بانتظار اعتماد الإدارة)"}`,
+      details: { update_date: data.update_date, progress_percent: data.progress_percent ?? null, source: data.source, review_status: reviewStatus },
       actor_id: userId,
       actor_name: actorName,
     });
 
     return created;
+  });
+
+const reviewProgressSchema = z.object({
+  id: z.string().uuid(),
+  decision: z.enum(["approved", "rejected"]),
+  review_notes: z.string().trim().max(1000).nullable().optional(),
+  apply_progress_percent: z.boolean().default(true),
+});
+
+export const reviewProgressUpdate = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((input: z.input<typeof reviewProgressSchema>) => reviewProgressSchema.parse(input))
+  .handler(async ({ data, context }) => {
+    const { supabase, userId } = context;
+    const { role, actorName } = await getRoleHelper(supabase, userId);
+    assertProgressApprovalAccess(role);
+
+    const { data: updated, error } = await supabase
+      .from("progress_updates")
+      .update({
+        review_status: data.decision,
+        reviewed_by: userId,
+        reviewed_at: new Date().toISOString(),
+        review_notes: data.review_notes || null,
+      })
+      .eq("id", data.id)
+      .select("*")
+      .single();
+    if (error) throw new Error(error.message);
+
+    if (data.decision === "approved" && data.apply_progress_percent && updated.progress_percent !== null) {
+      const { error: projErr } = await supabase
+        .from("projects")
+        .update({ progress_percent: updated.progress_percent, updated_by: userId })
+        .eq("id", updated.project_id);
+      if (projErr) throw new Error(projErr.message);
+    }
+
+    await supabase.from("audit_logs").insert({
+      project_id: updated.project_id,
+      entity_type: "progress_update",
+      entity_id: updated.id,
+      action: data.decision,
+      is_financial: false,
+      summary_ar:
+        data.decision === "approved"
+          ? `اعتماد تحديث الإنجاز${updated.progress_percent != null ? ` وتحديث النسبة الرسمية إلى ${updated.progress_percent}%` : ""}`
+          : `رفض تحديث الإنجاز المقترح${data.review_notes ? `: ${data.review_notes}` : ""}`,
+      details: { decision: data.decision, progress_percent: updated.progress_percent, review_notes: data.review_notes ?? null },
+      actor_id: userId,
+      actor_name: actorName,
+    });
+
+    return updated;
   });
 
 const issueSchema = z.object({
@@ -571,8 +655,8 @@ export const registerProjectAttachment = createServerFn({ method: "POST" })
   .inputValidator((input: z.infer<typeof attachmentSchema>) => attachmentSchema.parse(input))
   .handler(async ({ data, context }) => {
     const { supabase, userId } = context;
-    const { role, actorName, assignedProjectIds } = await getRoleHelper(supabase, userId);
-    if (role !== "management" && !(role === "engineer" && assignedProjectIds.includes(data.project_id))) {
+    const { role, actorName } = await getRoleHelper(supabase, userId);
+    if (role !== "management" && role !== "engineer") {
       throw new Error("Forbidden");
     }
     if (!data.file_path.startsWith(`${data.project_id}/`)) throw new Error("Forbidden: Invalid project attachment path");
